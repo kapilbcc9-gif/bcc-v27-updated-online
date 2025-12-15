@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>BCC Manager V28 (Restore Fixed)</title>
+    <title>BCC Manager V29 (Smart Restore)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     
@@ -42,7 +42,7 @@
     <div class="bg-white sticky top-0 z-30 shadow-sm">
         <div class="p-3 border-b flex justify-between items-center bg-[#128C7E] text-white">
             <h1 class="font-bold text-lg flex items-center gap-2">
-                <i class="fas fa-university"></i> BCC V28
+                <i class="fas fa-university"></i> BCC V29
             </h1>
             <div class="flex gap-3 items-center">
                 <div id="cloudStatus" class="flex items-center gap-1 text-xs bg-black/20 px-2 py-1 rounded-full cursor-pointer" onclick="openSettings()">
@@ -180,7 +180,7 @@
             <div class="bg-indigo-50 p-3 rounded-lg mb-4 border border-indigo-100">
                 <p class="text-xs font-bold text-indigo-800 mb-2">LOCAL BACKUP</p>
                 <button onclick="downloadData()" class="w-full bg-indigo-600 text-white py-2 rounded mb-2 text-sm font-bold">Download JSON</button>
-                <input type="file" id="uploadFile" accept="*" class="hidden" onchange="uploadData(this)">
+                <input type="file" id="uploadFile" accept=".json" class="hidden" onchange="uploadData(this)">
                 <button onclick="document.getElementById('uploadFile').click()" class="w-full border border-indigo-600 text-indigo-600 py-2 rounded text-sm font-bold bg-white">Restore JSON</button>
             </div>
             <button onclick="downloadFullReport()" class="w-full bg-green-600 text-white py-2 rounded text-sm font-bold mb-4"><i class="fas fa-file-excel mr-2"></i> Download Student List</button>
@@ -253,7 +253,7 @@
             loadMainList();
         }
 
-        // --- NEW RESTORE LOGIC (FIXED) ---
+        // --- SMART RESTORE (V29) ---
         function uploadData(i) { 
             const f=i.files[0]; 
             if(!f) return; 
@@ -261,36 +261,53 @@
             r.onload=function(e){ 
                 try { 
                     const n=JSON.parse(e.target.result); 
-                    if(!n.students || !Array.isArray(n.students)) throw new Error("Invalid format");
+                    if(!n.students || !Array.isArray(n.students)) throw new Error("Invalid Format: 'students' array missing.");
                     
-                    if(confirm("Found Valid Backup! Overwrite current data?")) { 
-                        // Preserve existing config if new one is empty
-                        const oldConfig = data.settings.firebaseConfig;
+                    const batchCount = n.batches ? n.batches.length : 0;
+                    const studentCount = n.students.length;
+
+                    if(confirm(`BACKUP FOUND!\n\nStudents: ${studentCount}\nBatches: ${batchCount}\n\nDo you want to overwrite current data?`)) { 
+                        const oldConfig = data.settings?.firebaseConfig || "";
                         data = n; 
+                        
+                        // Config Safety
+                        if(!data.settings) data.settings = {};
                         if(!data.settings.firebaseConfig) data.settings.firebaseConfig = oldConfig;
                         
-                        // Migration Safety
+                        // Init missing arrays
                         if(!data.callReports) data.callReports = [];
                         if(!data.marksHistory) data.marksHistory = [];
+                        if(!data.history) data.history = [];
                         
                         saveData(); 
                         
-                        // Force Refresh UI
+                        // Force Refresh
                         renderBatches();
+                        
+                        // AUTO-SELECT FIRST BATCH (Fix for blank screen)
+                        if(data.batches && data.batches.length > 0) {
+                            const firstBatch = data.batches[0];
+                            ['batchSelect', 'marksBatchSelect', 'followUpBatchSelect', 'reportBatch', 'historyBatch'].forEach(id => {
+                                const el = document.getElementById(id);
+                                if(el) el.value = firstBatch;
+                            });
+                        }
+
                         loadSettings();
                         loadMainList();
                         
-                        alert("✅ Data Restored Locally!"); 
+                        alert("✅ Restore Successful! Screen refreshed."); 
                         
-                        // Prompt for Cloud Sync
-                        if(isCloudActive && confirm("Do you want to sync this restored data to Cloud now?")) {
+                        if(isCloudActive && confirm("Sync restored data to Cloud now?")) {
                             forceCloudSync();
                         }
                         
                         closeModal('settingsModal'); 
                     } 
-                } catch(e) { alert("Error: File corrupt hai. Please select valid JSON."); }
-                i.value = ''; // Reset input to allow re-selecting same file
+                } catch(e) { 
+                    alert("❌ Restore Error: " + e.message); 
+                }
+                i.value = ''; 
             }; 
             r.readAsText(f); 
         }
@@ -415,7 +432,12 @@
             const batchSelectId = currentTab === 'attendance' ? 'batchSelect' : 'marksBatchSelect';
             const batch = document.getElementById(batchSelectId).value;
             const list = document.getElementById('mainList'); list.innerHTML = '';
-            const students = data.students.filter(s => s.batch === batch && s.active !== false);
+            
+            if(!batch && data.batches.length > 0) {
+                 document.getElementById(batchSelectId).value = data.batches[0];
+            }
+            
+            const students = data.students.filter(s => s.batch === document.getElementById(batchSelectId).value && s.active !== false);
             if(students.length === 0) { list.innerHTML = `<div class="p-8 text-center text-gray-400">Empty Batch. Add students.</div>`; return; }
             
             if(currentTab === 'attendance') {
